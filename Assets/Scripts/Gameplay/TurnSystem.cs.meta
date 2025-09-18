@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 5d4d1d2fb802b0d4cb31c2e6142ff886
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - terrain: {instanceID: 0}
+  - currentTank: {instanceID: 0}
+  - otherTank: {instanceID: 0}
+  - bulletPrefab: {fileID: 4596197737435822566, guid: b7c2f3033a743f041a871f1e0def529f, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
