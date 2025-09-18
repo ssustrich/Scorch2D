@@ -1,66 +1,76 @@
-﻿using System.Collections;
-using UnityEngine;
-
+﻿using UnityEngine;
+using System.Collections.Generic;
 
 public class TurnSystem : MonoBehaviour
 {
-    public GameObject bulletPrefab; // assign in Inspector
-    public float bulletSpeedScale = 1f; // tweak from Inspector if you like
-
-    TankState CurrentState => currentTank ? currentTank.GetComponent<TankState>() : null;
-
-    TankState OtherState => otherTank ? otherTank.GetComponent<TankState>() : null;
-
-    // Call this whenever a turn begins for a tank:
-    [Header("Hold-to-adjust")]
-    public float angleSpeedDegPerSec = 120f;
-    public float powerUnitsPerSec = 120f;
-    float _angleF;
-    float _powerF;
-
-    [Header("Refs")]
     public TerrainMask terrain;
-    public Transform currentTank;
-    public Transform otherTank;
+    public GameObject bulletPrefab;
+    public float bulletSpeedScale = 1f;
 
     [Header("Shot")]
     [Range(0, 180)] public int angleDeg = 45;
     [Range(10, 200)] public int power = 100;
     public float gravity = 9.81f;
-    public float windAccelX = 0f;      // m/s^2
-    public float simTick = 1f / 120f;  // seconds per tick
-    public int maxTicks = 2000;
+    public float windAccelX = 0f;
     public int explosionRadius = 16;
 
+    [Header("Hold-to-adjust")]
+    public float angleSpeedDegPerSec = 120f;
+    public float powerUnitsPerSec = 120f;
+
+    float _angleF, _powerF;
     bool _isFiring;
 
+    readonly List<Transform> _tanks = new List<Transform>();
+    int _turnIndex = 0;
+
+    public void SetTanks(List<Transform> t)
+    {
+        _tanks.Clear();
+        _tanks.AddRange(t);
+        _turnIndex = 0;
+        LoadAimFromCurrentTank();
+        ApplyWindForNewTurn(initial: true);
+    }
+
+    Transform CurrentTank => (_tanks.Count > 0) ? _tanks[_turnIndex] : null;
+    TankState CurrentState => CurrentTank ? CurrentTank.GetComponent<TankState>() : null;
+
+    void Start()
+    {
+        _angleF = angleDeg;
+        _powerF = power;
+    }
+
+    void Update()
+    {
+        if (_isFiring || terrain == null || CurrentTank == null) return;
+        float dt = Time.unscaledDeltaTime;
+
+        if (Input.GetKey(KeyCode.LeftArrow)) _angleF -= angleSpeedDegPerSec * dt;
+        if (Input.GetKey(KeyCode.RightArrow)) _angleF += angleSpeedDegPerSec * dt;
+        if (Input.GetKey(KeyCode.UpArrow)) _powerF += powerUnitsPerSec * dt;
+        if (Input.GetKey(KeyCode.DownArrow)) _powerF -= powerUnitsPerSec * dt;
+
+        _angleF = Mathf.Clamp(_angleF, 0f, 180f);
+        _powerF = Mathf.Clamp(_powerF, 10f, 200f);
+        angleDeg = Mathf.RoundToInt(_angleF);
+        power = Mathf.RoundToInt(_powerF);
+
+        if (Input.GetKeyDown(KeyCode.Space)) Fire();
+        if (Input.GetKeyDown(KeyCode.Tab)) EndTurn();
+    }
 
     void LoadAimFromCurrentTank()
     {
         var s = CurrentState;
         if (s != null)
         {
-            // Load from this tank's saved state
             angleDeg = s.angleDeg;
             power = s.power;
-
-            // CRUCIAL: keep the float working copies in sync,
-            // otherwise Update() will stomp the ints next frame.
-            _angleF = angleDeg;
-            _powerF = power;
-
-            // (Optional) draw last trajectory ghost here
-            DrawGhostPath(s);
         }
-    }
-
-    // Optional: quick ‘ghost’ using Debug lines in Scene/Game view
-    void DrawGhostPath(TankState s)
-    {
-        if (s == null || !s.hasLastShot) return;
-        var path = s.GetLastPath();
-        for (int i = 1; i < path.Count; i++)
-            Debug.DrawLine(path[i - 1], path[i], new Color(1f, 0.8f, 0f, 0.5f), 2f);
+        _angleF = angleDeg;
+        _powerF = power;
     }
 
     void SaveAimToCurrentTank()
@@ -68,54 +78,36 @@ public class TurnSystem : MonoBehaviour
         CurrentState?.SaveAim(angleDeg, power);
     }
 
-
-    void Start()
+    void ApplyWindForNewTurn(bool initial = false)
     {
-        Debug.Log("Turn System Started");
+        if (!GameConfig.I) { if (!initial) Debug.Log("No GameConfig; using existing wind."); return; }
 
-        _angleF = angleDeg;
-        _powerF = power;
-
-        LoadAimFromCurrentTank();
-
-    }
-
-
-
-    void Update()
-    {
-        if (_isFiring || currentTank == null || terrain == null) return;
-
-        float dt = Time.unscaledDeltaTime; // don’t depend on timescale
-
-        // HOLD LEFT/RIGHT to change angle continuously
-        if (Input.GetKey(KeyCode.LeftArrow)) _angleF -= angleSpeedDegPerSec * dt;
-        if (Input.GetKey(KeyCode.RightArrow)) _angleF += angleSpeedDegPerSec * dt;
-
-        // HOLD UP/DOWN to change power continuously
-        if (Input.GetKey(KeyCode.UpArrow)) _powerF += powerUnitsPerSec * dt;
-        if (Input.GetKey(KeyCode.DownArrow)) _powerF -= powerUnitsPerSec * dt;
-
-        // Clamp and round into your int fields (used by sim)
-        _angleF = Mathf.Clamp(_angleF, 0f, 180f);
-        _powerF = Mathf.Clamp(_powerF, 10f, 200f);
-        angleDeg = Mathf.RoundToInt(_angleF);
-        power = Mathf.RoundToInt(_powerF);
-
-        // One-shot actions
-        if (Input.GetKeyDown(KeyCode.Space)) Fire();
-        if (Input.GetKeyDown(KeyCode.Tab)) EndTurn();
+        switch (GameConfig.I.windMode)
+        {
+            case WindMode.None:
+                windAccelX = 0f;
+                break;
+            case WindMode.Constant:
+                windAccelX = GameConfig.I.windConstant;
+                break;
+            case WindMode.RandomEachTurn:
+                var lo = Mathf.Min(GameConfig.I.windMin, GameConfig.I.windMax);
+                var hi = Mathf.Max(GameConfig.I.windMin, GameConfig.I.windMax);
+                windAccelX = Random.Range(lo, hi);
+                break;
+        }
+        gravity = GameConfig.I.gravity;
+        // Optional: Debug.Log($"Wind set to {windAccelX:F2}, gravity {gravity:F2}");
     }
 
     public void Fire()
     {
-        if (_isFiring) return;
+        if (_isFiring || bulletPrefab == null) return;
         _isFiring = true;
 
-        // Save what they fired with (so even if they change mid-flight, we keep this)
         SaveAimToCurrentTank();
 
-        Vector2 start = currentTank.position + new Vector3(0, 8, 0);
+        Vector2 start = CurrentTank.position + new Vector3(0, 8, 0);
         float v0 = power * 0.75f;
         float rad = angleDeg * Mathf.Deg2Rad;
         Vector2 vel = new Vector2(Mathf.Cos(rad) * v0, Mathf.Sin(rad) * v0);
@@ -129,12 +121,8 @@ public class TurnSystem : MonoBehaviour
         b.terrain = terrain;
         b.explosionRadius = explosionRadius;
 
-        // NEW: remember last shot on this tank
-        var who = CurrentState; // capture current tank's state now
-        b.OnExplodedOrLost = (impact, path) =>
-        {
-            who?.SaveLastShot(impact, windAccelX, path);
-        };
+        var who = CurrentState;
+        b.OnExplodedOrLost = (impact, path) => { who?.SaveLastShot(impact, windAccelX, path); };
 
         StartCoroutine(WaitForBullet(go));
     }
@@ -146,64 +134,12 @@ public class TurnSystem : MonoBehaviour
         EndTurn();
     }
 
-    IEnumerator FireRoutine()
-    {
-        _isFiring = true;
-
-        // Start point slightly above tank
-        Vector2 p = currentTank.position + new Vector3(0, 8, 0);
-
-        // Power -> initial speed (tweak scale as you like)
-        float v0 = power * 0.75f;
-        float rad = angleDeg * Mathf.Deg2Rad;
-        Vector2 v = new Vector2(Mathf.Cos(rad) * v0, Mathf.Sin(rad) * v0);
-
-        float dt = simTick;
-        int ticks = 0;
-
-        while (ticks++ < maxTicks)
-        {
-            // integrate acceleration
-            v.x += windAccelX * dt;
-            v.y += -gravity * dt;
-
-            // integrate velocity
-            p += v * dt;
-
-            int xi = Mathf.RoundToInt(p.x);
-            int yi = Mathf.RoundToInt(p.y);
-
-            // out of terrain bounds → stop
-            if (!terrain.InBounds(xi, yi)) break;
-
-            // hit ground?
-            if (terrain.IsSolid(xi, yi))
-            {
-                terrain.CarveCircle(xi, yi, explosionRadius);
-                break;
-            }
-
-            yield return null; // 1 sim step per frame (fine for now)
-        }
-
-        _isFiring = false;
-        EndTurn();
-    }
-
     void EndTurn()
     {
-        // Save current tank's aim
         SaveAimToCurrentTank();
-
-        // swap tanks
-        var t = currentTank; currentTank = otherTank; otherTank = t;
-
-        // wind variety
-        windAccelX = Random.Range(-1, 2) * 0.5f;
-
-        // Load the new current tank's aim
+        if (_tanks.Count == 0) return;
+        _turnIndex = (_turnIndex + 1) % _tanks.Count;
+        ApplyWindForNewTurn();
         LoadAimFromCurrentTank();
-
-        Debug.Log($"[TurnSystem] EndTurn → wind {windAccelX}, angle {angleDeg}, power {power}");
     }
 }

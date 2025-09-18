@@ -1,44 +1,49 @@
 using UnityEngine;
+using System.Collections.Generic;
 
 public class Bootstrap : MonoBehaviour
 {
     public TerrainMask terrain;
     public TurnSystem turnSystem;
 
-    Transform _tankA, _tankB;
+    readonly List<Transform> tanks = new List<Transform>();
 
     void Start()
     {
-        Debug.Log("Bootstrap Start spawning tanks");
         Application.targetFrameRate = 60;
-
         if (!terrain) terrain = FindObjectOfType<TerrainMask>();
         if (!turnSystem) turnSystem = FindObjectOfType<TurnSystem>();
 
-        // Spawn two simple colored rectangles
-        _tankA = SpawnTank(new Vector2(100, 110), new Color(0.85f, 0.2f, 0.2f));
-        _tankB = SpawnTank(new Vector2(420, 130), new Color(0.2f, 0.6f, 0.95f));
+        int n = GameConfig.I ? Mathf.Clamp(GameConfig.I.numTanks, 2, 8) : 2;
 
-        // Wire TurnSystem
+        // Simple spread along ground
+        float w = terrain ? terrain.width : 512f;
+        for (int i = 0; i < n; i++)
+        {
+            float x = Mathf.Lerp(60f, w - 60f, i / Mathf.Max(1f, (n - 1f)));
+            float y = 140f + (i % 2 == 0 ? 0f : 20f);
+            var color = Color.HSVToRGB(i / Mathf.Max(1f, n - 0.999f), 0.7f, 0.95f);
+            var t = SpawnTank(new Vector2(x, y), color);
+            tanks.Add(t);
+        }
+
+        // Give list to TurnSystem
         if (turnSystem)
         {
             turnSystem.terrain = terrain;
-            turnSystem.currentTank = _tankA;
-            turnSystem.otherTank = _tankB;
+            turnSystem.SetTanks(tanks);
+            // Apply gravity from config
+            if (GameConfig.I) turnSystem.gravity = GameConfig.I.gravity;
         }
 
-        // Camera framing (orthographic 2D)
+        // Camera
         var cam = Camera.main;
         if (cam)
         {
             cam.orthographic = true;
-            // Fit most of the terrain; size is vertical half-size in world units
-            cam.orthographicSize = terrain ? terrain.height * 0.6f : 160f;
-            cam.transform.position = new Vector3(
-                terrain ? terrain.width * 0.5f : 256f,
-                terrain ? terrain.height * 0.5f : 128f,
-                -10f
-            );
+            cam.orthographicSize = terrain ? terrain.height * 0.6f : 200f;
+            cam.transform.position = new Vector3(terrain ? terrain.width * 0.5f : 256f,
+                                                 terrain ? terrain.height * 0.5f : 128f, -10f);
         }
     }
 
@@ -48,11 +53,7 @@ public class Bootstrap : MonoBehaviour
         go.transform.position = new Vector3(pos.x, pos.y, 0);
         var sr = go.AddComponent<SpriteRenderer>();
         sr.sprite = MakeRectSprite(10, 6, c);
-        // NEW: add per-tank state
-        var state = go.AddComponent<TankState>();
-        state.angleDeg = 45;
-        state.power = 100;
-
+        go.AddComponent<TankState>(); // per-tank aim state
         return go.transform;
     }
 
@@ -64,7 +65,6 @@ public class Bootstrap : MonoBehaviour
         tex.SetPixels32(px);
         tex.filterMode = FilterMode.Point;
         tex.Apply();
-        // pivot near bottom so it hugs ground
         return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.2f), 1f);
     }
 }
